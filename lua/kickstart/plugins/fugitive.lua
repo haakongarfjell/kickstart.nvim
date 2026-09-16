@@ -39,8 +39,9 @@ local function highlight_diff(bufnr, filename)
 end
 
 -- Telescope picker over a set of changed files.
---   opts.range     git revision range, or nil for the unstaged working-tree diff
---   opts.title     prompt title
+--   opts.diff_args  extra args for `git diff` (revision range, --cached, ...)
+--   opts.open_rev   revision passed to Gvdiffsplit on <CR> ('' = against the index)
+--   opts.title      prompt title
 local function changed_files_picker(opts)
   local pickers = require 'telescope.pickers'
   local finders = require 'telescope.finders'
@@ -56,9 +57,9 @@ local function changed_files_picker(opts)
     return
   end
 
-  -- nil range => plain `git diff`, i.e. working tree vs index (unstaged changes)
-  local rev = opts.range and { opts.range } or {}
-  local files = vim.fn.systemlist(table.concat(vim.list_extend({ 'git', 'diff', '--name-only' }, rev), ' '))
+  -- no args => plain `git diff`, i.e. working tree vs index (unstaged changes)
+  local diff_args = opts.diff_args or {}
+  local files = vim.fn.systemlist(table.concat(vim.list_extend({ 'git', 'diff', '--name-only' }, diff_args), ' '))
   if vim.v.shell_error ~= 0 or #files == 0 then
     vim.notify('No changes: ' .. opts.title, vim.log.levels.INFO)
     return
@@ -80,7 +81,7 @@ local function changed_files_picker(opts)
           return entry.value
         end,
         define_preview = function(self, entry)
-          local cmd = vim.list_extend({ 'git', '--no-pager', 'diff' }, vim.deepcopy(rev))
+          local cmd = vim.list_extend({ 'git', '--no-pager', 'diff' }, vim.deepcopy(diff_args))
           vim.list_extend(cmd, { '--', entry.value })
           putils.job_maker(cmd, self.state.bufnr, {
             value = entry.value,
@@ -103,8 +104,9 @@ local function changed_files_picker(opts)
           end
           vim.cmd('edit ' .. vim.fn.fnameescape(entry.path))
           -- leftabove overrides 'splitright' so the older revision opens on the left.
-          -- No range => Gvdiffsplit against the index, matching `git diff`.
-          vim.cmd('leftabove Gvdiffsplit' .. (opts.range and (' ' .. opts.range) or ''))
+          -- Empty open_rev => Gvdiffsplit against the index, matching `git diff`.
+          local rev = opts.open_rev or ''
+          vim.cmd('leftabove Gvdiffsplit' .. (rev ~= '' and (' ' .. rev) or ''))
         end)
         return true
       end,
@@ -130,7 +132,7 @@ return {
       '<leader>gc',
       function()
         local base = base_branch()
-        changed_files_picker { range = base .. '...', title = 'Changed vs ' .. base }
+        changed_files_picker { diff_args = { base .. '...' }, open_rev = base .. '...', title = 'Changed vs ' .. base }
       end,
       desc = '[G]it [C]hanged files vs main',
     },
@@ -140,6 +142,15 @@ return {
         changed_files_picker { title = 'Unstaged changes' }
       end,
       desc = '[G]it [U]nstaged changes',
+    },
+    {
+      '<leader>ga',
+      function()
+        -- HEAD on the left: the split shows staged *and* unstaged edits, while the
+        -- picker preview (`git diff --cached`) shows exactly what is staged
+        changed_files_picker { diff_args = { '--cached' }, open_rev = 'HEAD', title = 'Staged changes' }
+      end,
+      desc = '[G]it staged ch[a]nges',
     },
     { '<leader>gb', '<cmd>Git blame<cr>', desc = 'Git blame' },
     { '<leader>gl', '<cmd>Git log<cr>', desc = 'Git log' },
