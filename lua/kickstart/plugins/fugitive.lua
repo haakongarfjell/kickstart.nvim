@@ -3,6 +3,36 @@ local function base_branch()
   return vim.fn.systemlist('git rev-parse --verify --quiet main')[1] and 'main' or 'master'
 end
 
+-- Collapse an active diff view down to one window so re-running a diff mapping
+-- reuses that window instead of splitting the split.
+local function collapse_diff_windows()
+  local diff_wins = vim.tbl_filter(function(w)
+    return vim.wo[w].diff
+  end, vim.api.nvim_tabpage_list_wins(0))
+  if #diff_wins == 0 then
+    return
+  end
+
+  -- Prefer keeping a window showing a real file over a fugitive:// revision
+  -- buffer: the real file may have unsaved edits, and closing it would fail.
+  local keep = diff_wins[1]
+  for _, w in ipairs(diff_wins) do
+    local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w))
+    if not name:match '^fugitive://' then
+      keep = w
+      break
+    end
+  end
+
+  for _, w in ipairs(diff_wins) do
+    if w ~= keep then
+      pcall(vim.api.nvim_win_close, w, false)
+    end
+  end
+  vim.api.nvim_set_current_win(keep)
+  vim.cmd 'diffoff'
+end
+
 local diff_ns = vim.api.nvim_create_namespace 'fugitive_diff_preview'
 
 -- Highlight a diff buffer the way delta/GitHub do: the code text is coloured by
@@ -102,6 +132,7 @@ local function changed_files_picker(opts)
           if not entry then
             return
           end
+          collapse_diff_windows()
           vim.cmd('edit ' .. vim.fn.fnameescape(entry.path))
           -- leftabove overrides 'splitright' so the older revision opens on the left.
           -- Empty open_rev => Gvdiffsplit against the index, matching `git diff`.
@@ -114,6 +145,26 @@ local function changed_files_picker(opts)
     :find()
 end
 
+-- Telescope branch picker (local + remote, git log preview); calls on_select
+-- with the chosen branch name, e.g. `feature/x` or `origin/feature/x`.
+local function pick_branch(on_select)
+  local actions = require 'telescope.actions'
+  local action_state = require 'telescope.actions.state'
+  require('telescope.builtin').git_branches {
+    prompt_title = 'Diff against branch',
+    attach_mappings = function(prompt_bufnr)
+      actions.select_default:replace(function()
+        local entry = action_state.get_selected_entry()
+        actions.close(prompt_bufnr)
+        if entry then
+          on_select(entry.value)
+        end
+      end)
+      return true
+    end,
+  }
+end
+
 return {
   'tpope/vim-fugitive',
   cmd = { 'Git', 'G' },
@@ -124,6 +175,7 @@ return {
       '<leader>gm',
       function()
         -- `base...` = merge-base of base and HEAD, i.e. what this branch changed
+        collapse_diff_windows()
         vim.cmd('leftabove Gvdiffsplit ' .. base_branch() .. '...')
       end,
       desc = 'Git diff split vs main',
@@ -135,6 +187,25 @@ return {
         changed_files_picker { diff_args = { base .. '...' }, open_rev = base .. '...', title = 'Changed vs ' .. base }
       end,
       desc = '[G]it [C]hanged files vs main',
+    },
+    {
+      '<leader>gB',
+      function()
+        pick_branch(function(branch)
+          collapse_diff_windows()
+          vim.cmd('leftabove Gvdiffsplit ' .. branch .. '...')
+        end)
+      end,
+      desc = 'Git diff split vs [B]ranch',
+    },
+    {
+      '<leader>gC',
+      function()
+        pick_branch(function(branch)
+          changed_files_picker { diff_args = { branch .. '...' }, open_rev = branch .. '...', title = 'Changed vs ' .. branch }
+        end)
+      end,
+      desc = '[G]it [C]hanged files vs branch',
     },
     {
       '<leader>gu',
