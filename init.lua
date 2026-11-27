@@ -200,6 +200,8 @@ vim.keymap.set('n', '<C-j>', '<C-w><C-j>', { desc = 'Move focus to the lower win
 vim.keymap.set('n', '<C-k>', '<C-w><C-k>', { desc = 'Move focus to the upper window' })
 
 vim.keymap.set('i', 'jk', '<Esc>', { noremap = true, silent = true })
+-- Disable insert-mode <C-u> (deletes everything typed on the line) so fat-fingering <C-y> (accept completion) is harmless
+vim.keymap.set('i', '<C-u>', '<Nop>', { desc = 'Disabled: too close to <C-y>' })
 
 -- vim.keymap.set('n', '<leader>tg', '<Plug>(GitLabToggleCodeSuggestions)', { desc = 'Toggle GitLab Suggestions' })
 -- Toggle GitLab Duo LSP (start/stop) to avoid ghost_text errors when "off"
@@ -709,6 +711,18 @@ require('lazy').setup({
       --        For example, to see the options for `lua_ls`, you could go to: https://luals.github.io/wiki/settings/
       -- Configure rust-analyzer via Neovim 0.11's native LSP config
       vim.lsp.config('rust_analyzer', {
+        -- Prefer the rust-analyzer shipped with the project's toolchain (rust-toolchain.toml):
+        -- it always understands that toolchain's cargo/std, whereas an older Mason build fails
+        -- to load the sysroot after a Rust upgrade (unresolved `Result`, `Vec`, ...).
+        -- Falls back to Mason's when the toolchain lacks the `rust-analyzer` component.
+        cmd = function(dispatchers, config)
+          local root = config.root_dir or vim.fn.getcwd()
+          local ok, res = pcall(function()
+            return vim.system({ 'rustup', 'which', 'rust-analyzer' }, { cwd = root, text = true }):wait()
+          end)
+          local bin = (ok and res.code == 0) and vim.trim(res.stdout) or 'rust-analyzer'
+          return vim.lsp.rpc.start({ bin }, dispatchers, { cwd = config.cmd_cwd or root, env = config.cmd_env, detached = config.detached })
+        end,
         settings = {
           ['rust-analyzer'] = {
             cargo = {
